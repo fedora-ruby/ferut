@@ -51,7 +51,7 @@ end
 
 mock = Mock.new :root => 'ruby'
 
-mock.install %w(make autoconf ruby rubygems rubygem-json git)
+mock.install %w(make autoconf gcc ruby rubygems rubygem-json ruby-devel git)
 
 GITURL = URI.parse("https://github.com/ruby/ruby")
 mock.chroot "git clone #{GITURL} ~/ruby"
