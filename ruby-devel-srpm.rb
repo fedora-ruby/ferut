@@ -86,7 +86,7 @@ end
 snapshot_directory = mock.chroot "find #{File.dirname snapshot_directory} -mindepth 1 -maxdepth 1 | head -1"
 snapshot_directory.strip!
 
-default_gems = mock.chroot "cd #{snapshot_directory}" + %q[ && find {lib,ext} -name *.gemspec -exec ruby -Ilib:ext -e "Gem::Specification.load(%({})).tap {|s| puts %(\"#{s.name}\" => \"#{s.version}\",)}" \; 2> /dev/null]
+default_gems = mock.chroot "cd #{snapshot_directory}" + %q[ && find {lib,ext} -name *.gemspec -exec ruby -e "Gem::Specification.load(%({})).tap {|s| puts %(\"#{s.name}\" => \"#{s.version}\",)}" \; 2> /dev/null]
 puts default_gems.lines.sort.join if ENV['DEBUG']
 default_gems = "{#{default_gems}}"
 default_gems = eval(default_gems)
