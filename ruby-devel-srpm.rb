@@ -98,6 +98,38 @@ bundled_gems = bundled_gems.lines.delete_if {|l| l.strip.empty? || l.start_with?
 bundled_gems = bundled_gems.map {|l| l.split}
 bundled_gems = bundled_gems.to_h
 
+rubygems_version = mock.chroot "cd #{snapshot_directory} && grep -m1 -E \"^[[:space:]]*VERSION[[:space:]]*=\" lib/rubygems.rb", :quiet => true
+puts rubygems_version if ENV['DEBUG']
+rubygems_version = rubygems_version[/VERSION\s*=\s*["']([^"']+)["']/, 1] or raise "Failed to parse the RubyGems version"
+
+vendored_paths = mock.chroot "cd #{snapshot_directory} && find . -type d -name vendor -exec find {} -mindepth 1 -maxdepth 1 \\;", :quiet => true
+puts vendored_paths if ENV['DEBUG']
+vendored_paths = vendored_paths.lines
+vendored_paths = vendored_paths.map {|path| path.chomp.delete_prefix("./")}
+vendored_paths = vendored_paths.delete_if {|path| File.basename(path).start_with?(?.)}
+
+ignored_vendored_paths = %w[
+  spec/bundler/support/vendor/compact_index
+]
+vendored_paths -= ignored_vendored_paths
+
+vendored_libraries = mock.chroot "cd #{snapshot_directory} && grep -r -E \"^[[:space:]]*VERSION[[:space:]]*=\" #{vendored_paths.join(" ")} /dev/null", :quiet => true
+puts vendored_libraries if ENV['DEBUG']
+vendored_libraries = vendored_libraries.lines.map do |line|
+  path, version = line.chomp.split(?:, 2)
+
+  vendored_library_path = vendored_paths.find {|candidate| path.start_with?(candidate + "/")}
+  vendored_paths.delete(vendored_library_path)
+
+  prefix = vendored_library_path[%r{\A[^/]+/([^/]+)/vendor/}, 1]
+  library = File.basename(vendored_library_path, ".*").gsub(?-, ?_)
+  version = version[/VERSION\s*=\s*["']([^"']+)["']/, 1] or raise "Failed to parse the version of the vendored #{library}"
+
+  ["#{prefix}_#{library}", version]
+end.to_h
+
+vendored_libraries["rubygems"] = rubygems_version
+
 # Cleanup snapshot temporary directory. All data has been mined at this stage.
 mock.chroot %Q[rm -rf #{File.dirname snapshot_directory}]
 
@@ -112,8 +144,8 @@ ruby_spec.gsub!(/#{ruby_revision_old}/, ruby_revision)
 current_date = Date.today.strftime("%a %b %d %Y")
 ruby_spec.sub!(/(%changelog\n?\*) (\w{3} \w{3} \d{2} \d{4})/, "\\1 #{current_date}")
 
-# Fix gem versions.
-remaining_gems = default_gems.merge(bundled_gems).reject do |name, version|
+# Fix library / gem versions.
+remaining_libraries = default_gems.merge(bundled_gems).merge(vendored_libraries).reject do |name, version|
   reject = false
 
   underscore_name = name.gsub(?-, ?_)
@@ -125,9 +157,19 @@ remaining_gems = default_gems.merge(bundled_gems).reject do |name, version|
   reject
 end
 
-unless remaining_gems.empty?
-  puts "!!! The following gems should possibly be added into ruby.spec file:"
-  remaining_gems.sort.each {|name, version| puts "#{name} - #{version}"}
+unless remaining_libraries.empty?
+  puts "!!! The following libraries / gems should possibly be added into ruby.spec file:"
+  remaining_libraries.sort.each {|name, version| puts "#{name} - #{version}"}
+end
+
+unmentioned_libraries = vendored_paths.reject do |library|
+  name = File.basename(library, ".*")
+  ruby_spec.include?(name) || ruby_spec.include?(name.gsub(?-, ?_))
+end
+
+unless unmentioned_libraries.empty?
+  puts "!!! The following vendored libraries / gems should possibly be mentioned in ruby.spec file:"
+  unmentioned_libraries.sort.each {|library| puts library}
 end
 
 File.open('ruby.spec', "w") {|file| file.puts ruby_spec }
